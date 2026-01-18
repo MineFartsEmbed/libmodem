@@ -1,0 +1,871 @@
+// **************************************************************** //
+// libmodem - APRS modem                                            //
+// Version 0.1.0                                                    //
+// https://github.com/iontodirel/libmodem                           //
+// Copyright (c) 2025 Ion Todirel                                   //
+// **************************************************************** //
+//
+// audio_stream.h
+//
+// MIT License
+//
+// Copyright (c) 2025 Ion Todirel
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files(the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and / or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+#pragma once
+
+#include <string>
+#include <vector>
+#include <memory>
+#include <mutex>
+#include <atomic>
+#include <chrono>
+#include <stop_token>
+#include <optional>
+#include <functional>
+#include <thread>
+#include <condition_variable>
+#include <exception>
+#include <array>
+
+#ifndef LIBMODEM_NAMESPACE
+#define LIBMODEM_NAMESPACE libmodem
+#endif
+#ifndef LIBMODEM_NAMESPACE_BEGIN
+#define LIBMODEM_NAMESPACE_BEGIN namespace LIBMODEM_NAMESPACE {
+#endif
+#ifndef LIBMODEM_NAMESPACE_REFERENCE
+#define LIBMODEM_NAMESPACE_REFERENCE libmodem :: 
+#endif
+#ifndef LIBMODEM_NAMESPACE_END
+#define LIBMODEM_NAMESPACE_END }
+#endif
+
+LIBMODEM_NAMESPACE_BEGIN
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// audio_stream_type                                                //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+enum class audio_stream_type : int
+{
+    unknown,
+    output,
+    input,
+    null
+};
+
+audio_stream_type parse_audio_stream_type(const std::string& type_string);
+std::string to_string(audio_stream_type type);
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// audio_stream_base                                                //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+struct wav_audio_input_stream;
+
+struct audio_stream_base
+{
+    virtual audio_stream_base& operator=(wav_audio_input_stream& rhs);
+    virtual ~audio_stream_base() = default;
+
+    virtual void close() = 0;
+
+    virtual std::string name() = 0;
+    virtual audio_stream_type type() = 0;
+
+    virtual void volume(int percent) = 0;
+    virtual int volume() = 0;
+
+    virtual int sample_rate() = 0;
+    virtual int channels() = 0;
+
+    virtual size_t write(const double* samples, size_t count) = 0;
+    virtual size_t write_interleaved(const double* samples, size_t count) = 0;
+    virtual size_t read(double* samples, size_t count) = 0;
+    virtual size_t read_interleaved(double* samples, size_t count) = 0;
+
+    template<typename Rep, typename Period>
+    bool wait_write_completed(const std::chrono::duration<Rep, Period>& timeout)
+    {
+        return wait_write_completed(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(timeout).count()));
+    }
+
+    virtual void wait_write_completed();
+
+    virtual bool wait_write_completed(int timeout_ms) = 0;
+
+    virtual bool eof() = 0;
+
+    virtual void start() = 0;
+    virtual void stop() = 0;
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// audio_stream                                                     //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+class audio_stream : public audio_stream_base
+{
+public:
+    using audio_stream_base::wait_write_completed;
+    using audio_stream_base::operator=;
+
+    audio_stream(std::nullptr_t);
+    explicit audio_stream(std::unique_ptr<audio_stream_base> s);
+    audio_stream(const audio_stream&) = delete;
+    audio_stream& operator=(const audio_stream&) = delete;
+    audio_stream(audio_stream&&) = default;
+    audio_stream& operator=(audio_stream&&) = default;
+    virtual ~audio_stream();
+
+    void close() override;
+
+    std::string name() override;
+    audio_stream_type type() override;
+    void volume(int percent) override;
+    int volume() override;
+    int sample_rate() override;
+    int channels() override;
+
+    size_t write(const double* samples, size_t count) override;
+    size_t write_interleaved(const double* samples, size_t count) override;
+    size_t read(double* samples, size_t count) override;
+    size_t read_interleaved(double* samples, size_t count) override;
+
+    bool wait_write_completed(int timeout_ms) override;
+
+    bool eof() override;
+
+    void start() override;
+    void stop() override;
+
+    audio_stream_base& get();
+
+    explicit operator bool() const;
+
+private:
+    std::unique_ptr<audio_stream_base> stream_;
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// null_audio_stream                                                //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+class null_audio_stream : public audio_stream_base
+{
+public:
+    using audio_stream_base::wait_write_completed;
+
+    void close() override;
+
+    std::string name() override;
+    audio_stream_type type() override;
+    void volume(int percent) override;
+    int volume() override;
+    int sample_rate() override;
+    int channels() override;
+
+    size_t write(const double* samples, size_t count) override;
+    size_t write_interleaved(const double* samples, size_t count) override;
+    size_t read(double* samples, size_t count) override;
+    size_t read_interleaved(double* samples, size_t count) override;
+
+    bool wait_write_completed(int timeout_ms) override;
+
+    bool eof() override;
+
+    void start() override;
+    void stop() override;
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// audio_device_type                                                //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+enum class audio_device_type : int
+{
+    unknown = 0,
+    capture = 1,
+    render = 2
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// audio_device_state                                               //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+enum class audio_device_state
+{
+    unknown,
+    active,
+    disabled,
+    unplugged,
+    not_present
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// audio_device                                                     //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+struct audio_device_impl;
+
+struct audio_device
+{
+    friend std::vector<audio_device> get_audio_devices();
+
+    audio_device();
+
+#if WIN32
+    audio_device(audio_device_impl* impl);
+#endif // WIN32
+
+#if __linux__
+    audio_device(int card_id, int device_id, audio_device_type type);
+#endif // __linux__
+
+    audio_device(const audio_device&) = delete;
+    audio_device& operator=(const audio_device& other) = delete;
+    audio_device(audio_device&&) noexcept;
+    audio_device& operator=(audio_device&& other) noexcept;
+    virtual ~audio_device();
+
+    audio_stream stream();
+
+    std::string id;
+    std::string name;
+    std::string description;
+    audio_device_type type = audio_device_type::unknown;
+    audio_device_state state = audio_device_state::unknown;
+
+#if WIN32
+    std::string container_id;
+#endif // WIN32
+
+#if __linux__
+    int card_id;
+    int device_id;
+#endif // __linux__
+
+private:
+    std::unique_ptr<audio_device_impl> impl_;
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// get_audio_devices                                                //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+std::vector<audio_device> get_audio_devices();
+std::vector<audio_device> get_audio_devices(audio_device_type type, audio_device_state state);
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// try_get_audio_device_by_name                                     //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+bool try_get_audio_device_by_name(const std::string& name, audio_device& device, audio_device_type type, audio_device_state state);
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// try_get_audio_device_by_id                                     //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+bool try_get_audio_device_by_id(const std::string& id, audio_device& device);
+
+#ifdef __linux__
+
+bool try_get_audio_device_by_id(int card_id, audio_device& device);
+bool try_get_audio_device_by_id(int card_id, int device_id, audio_device& device);
+
+#endif // __linux__
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// try_get_audio_device_by_description                              //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+bool try_get_audio_device_by_description(const std::string& description, audio_device& device, audio_device_type type, audio_device_state state);
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// try_get_default_audio_device                                     //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+bool try_get_default_audio_device(audio_device& device);
+bool try_get_default_audio_device(audio_device& device, audio_device_type type);
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// wasapi_audio_output_stream                                       //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+#if WIN32
+
+struct wasapi_audio_output_stream_impl;
+struct audio_device_impl;
+
+class wasapi_audio_output_stream : public audio_stream_base
+{
+public:
+    using audio_stream_base::wait_write_completed;
+    using audio_stream_base::operator=;
+
+    wasapi_audio_output_stream();
+    wasapi_audio_output_stream(audio_device_impl* impl);
+    wasapi_audio_output_stream(const wasapi_audio_output_stream&) = delete;
+    wasapi_audio_output_stream& operator=(const wasapi_audio_output_stream&) = delete;
+    wasapi_audio_output_stream(wasapi_audio_output_stream&&) noexcept;
+    wasapi_audio_output_stream& operator=(wasapi_audio_output_stream&&) noexcept;
+    virtual ~wasapi_audio_output_stream();
+
+    void close();
+
+    std::string name();
+    audio_stream_type type() override;
+
+    void mute(bool);
+    bool mute();
+
+    void volume(int percent) override;
+    int volume() override;
+    int sample_rate() override;
+    int channels() override;
+    size_t write(const double* samples, size_t count) override;
+    size_t write_interleaved(const double* samples, size_t count) override;
+    size_t read(double* samples, size_t count) override;
+    size_t read_interleaved(double* samples, size_t count) override;
+
+    bool wait_write_completed(int timeout_ms) override;
+
+    bool eof() override;
+
+    void start() override;
+    void stop() override;
+
+    bool faulted();
+    void throw_if_faulted();
+
+    void flush();
+
+private:
+    void run(std::stop_token stop_token);
+    void run_internal(std::stop_token stop_token);
+
+    int buffer_size_ = 0;
+    int sample_rate_ = 0;
+    int channels_ = 0;
+    bool started_ = false;
+    std::unique_ptr<wasapi_audio_output_stream_impl> impl_;
+    std::jthread render_thread_;
+    std::mutex buffer_mutex_;
+    std::condition_variable buffer_cv_;
+    std::exception_ptr render_exception_;
+    size_t ring_buffer_size_seconds_ = 5;
+    std::atomic<uint64_t> total_frames_written_ = 0;
+};
+
+#endif // WIN32
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// wasapi_audio_input_stream                                        //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+#if WIN32
+
+struct wasapi_audio_input_stream_impl;
+struct audio_device_impl;
+
+class wasapi_audio_input_stream : public audio_stream_base
+{
+public:
+    using audio_stream_base::wait_write_completed;
+
+    wasapi_audio_input_stream();
+    wasapi_audio_input_stream(audio_device_impl* impl);
+    wasapi_audio_input_stream(const wasapi_audio_input_stream&) = delete;
+    wasapi_audio_input_stream& operator=(const wasapi_audio_input_stream&) = delete;
+    wasapi_audio_input_stream(wasapi_audio_input_stream&&) noexcept;
+    wasapi_audio_input_stream& operator=(wasapi_audio_input_stream&&) noexcept;
+    virtual ~wasapi_audio_input_stream();
+
+    void close();
+
+    std::string name();
+    audio_stream_type type() override;
+
+    void mute(bool);
+    bool mute();
+
+    void volume(int percent) override;
+    int volume() override;
+    int sample_rate() override;
+    int channels() override;
+    size_t write(const double* samples, size_t count) override;
+    size_t write_interleaved(const double* samples, size_t count) override;
+    size_t read(double* samples, size_t count) override;
+    size_t read_interleaved(double* samples, size_t count) override;
+
+    bool wait_write_completed(int timeout_ms) override;
+
+    bool eof() override;
+
+    void start() override;
+    void stop() override;
+
+    bool faulted();
+    void throw_if_faulted();
+
+    void flush();
+
+private:
+    void run(std::stop_token stop_token);
+    void run_internal(std::stop_token stop_token);
+
+    int buffer_size_ = 0;
+    int sample_rate_ = 0;
+    int channels_ = 1;
+    std::atomic<bool> started_ = false;
+    std::unique_ptr<wasapi_audio_input_stream_impl> impl_;
+    std::jthread capture_thread_;
+    std::mutex buffer_mutex_;
+    std::condition_variable buffer_cv_;
+    std::exception_ptr capture_exception_;
+    size_t discontinuity_count_ = 0;
+    size_t ring_buffer_size_seconds_ = 5;
+};
+
+#endif // WIN32
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// alsa_audio_stream_control                                        //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+#if __linux__
+
+class alsa_audio_stream_control
+{
+public:
+    alsa_audio_stream_control(int card_id, const std::string& name, int index, int channel, audio_stream_type type);
+
+    std::string id() const;
+    std::string name() const;
+    int index() const;
+
+    void volume(int percent);
+    int volume();
+
+    void mute(bool mute);
+    bool mute();
+
+    int channel() const;
+
+    bool can_mute();
+    bool can_set_volume();
+
+private:
+    int card_id_ = -1;
+    std::string name_;
+    int index_ = 0;
+    int channel_ = 0;
+    audio_stream_type type_ = audio_stream_type::output;
+};
+
+#endif // __linux__
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// alsa_audio_output_stream                                         //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+#if __linux__
+
+struct alsa_audio_stream_impl;
+
+class alsa_audio_output_stream : public audio_stream_base
+{
+public:
+    using audio_stream_base::wait_write_completed;
+
+    alsa_audio_output_stream();
+    alsa_audio_output_stream(int card_id, int device_id);
+    alsa_audio_output_stream(const alsa_audio_output_stream&) = delete;
+    alsa_audio_output_stream& operator=(const alsa_audio_output_stream&) = delete;
+    alsa_audio_output_stream(alsa_audio_output_stream&&) noexcept;
+    alsa_audio_output_stream& operator=(alsa_audio_output_stream&&) noexcept;
+    virtual ~alsa_audio_output_stream();
+
+    void close() override;
+    audio_stream_type type() override;
+
+    std::string name() override;
+
+    void mute(bool);
+    bool mute();
+
+    void volume(int percent) override;
+    int volume() override;
+    int sample_rate() override;
+    int channels() override;
+    size_t write(const double* samples, size_t count) override;
+    size_t write_interleaved(const double* samples, size_t count) override;
+    size_t read(double* samples, size_t count) override;
+    size_t read_interleaved(double* samples, size_t count) override;
+
+    bool wait_write_completed(int timeout_ms) override;
+
+    bool eof() override;
+
+    void start() override;
+    void stop() override;
+    void enable_start_stop(bool);
+    bool enable_start_stop();
+
+    std::vector<alsa_audio_stream_control> controls();
+
+    int card_id = -1;
+    int device_id = -1;
+
+private:
+    size_t write_interleaved(const float* samples, size_t count);
+
+    int sample_rate_ = 48000;
+    int channels_ = 0;
+    bool started_ = false;
+    bool start_stop_enabled_ = false;
+    std::unique_ptr<alsa_audio_stream_impl> impl_;
+};
+
+#endif // __linux__
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// alsa_audio_input_stream                                          //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+#if __linux__
+
+struct alsa_audio_stream_impl;
+
+class alsa_audio_input_stream : public audio_stream_base
+{
+public:
+    alsa_audio_input_stream();
+    alsa_audio_input_stream(int card_id, int device_id);
+    alsa_audio_input_stream(const alsa_audio_input_stream&) = delete;
+    alsa_audio_input_stream& operator=(const alsa_audio_input_stream&) = delete;
+    alsa_audio_input_stream(alsa_audio_input_stream&& other) noexcept;
+    alsa_audio_input_stream& operator=(alsa_audio_input_stream&& other) noexcept;
+    ~alsa_audio_input_stream();
+
+    void close() override;
+    audio_stream_type type() override;
+
+    std::string name() override;
+
+    void mute(bool mute);
+    bool mute();
+
+    void volume(int percent) override;
+    int volume() override;
+    int sample_rate() override;
+    int channels() override;
+    size_t write(const double* samples, size_t count) override;
+    size_t write_interleaved(const double* samples, size_t count) override;
+    size_t read(double* samples, size_t count) override;
+    size_t read_interleaved(double* samples, size_t count) override;
+
+    bool wait_write_completed(int timeout_ms) override;
+
+    bool eof() override;
+
+    void start() override;
+    void stop() override;
+    void enable_start_stop(bool enable);
+    bool enable_start_stop();
+
+    std::vector<alsa_audio_stream_control> controls();
+
+    int card_id = -1;
+    int device_id = -1;
+
+private:
+    size_t read_interleaved(float* samples, size_t count);
+
+    int sample_rate_ = 48000;
+    int channels_ = 2;
+    bool started_ = false;
+    bool start_stop_enabled_ = false;
+    std::unique_ptr<alsa_audio_stream_impl> impl_;
+};
+
+#endif // __linux__
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// wav_audio_input_stream                                           //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+struct wav_audio_impl;
+
+struct wav_audio_input_stream : audio_stream_base
+{
+public:
+    wav_audio_input_stream(const std::string& filename);
+    wav_audio_input_stream(const wav_audio_input_stream&) = delete;
+    wav_audio_input_stream& operator=(const wav_audio_input_stream&) = delete;
+    wav_audio_input_stream(wav_audio_input_stream&&) noexcept;
+    wav_audio_input_stream& operator=(wav_audio_input_stream&&) noexcept;
+    virtual ~wav_audio_input_stream();
+
+    void close() override;
+
+    std::string name() override;
+    audio_stream_type type() override;
+
+    void volume(int percent) override;
+    int volume() override;
+    int sample_rate() override;
+    int channels() override;
+    size_t write(const double* samples, size_t count) override;
+    size_t write_interleaved(const double* samples, size_t count) override;
+    size_t read(double* samples, size_t count) override;
+    size_t read_interleaved(double* samples, size_t count) override;
+
+    bool wait_write_completed(int timeout_ms) override;
+
+    bool eof() override;
+
+    void flush();
+
+    void start() override;
+    void stop() override;
+
+private:
+    std::unique_ptr<wav_audio_impl> impl_;
+    std::string filename_;
+    int sample_rate_ = 0;
+    int channels_ = 0;
+    size_t total_frames_ = 0;
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// wav_audio_output_stream                                          //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+struct wav_audio_impl;
+
+struct wav_audio_output_stream : audio_stream_base
+{
+public:
+    wav_audio_output_stream(const std::string& filename, int sample_rate = 48000);
+    wav_audio_output_stream(const wav_audio_output_stream&) = delete;
+    wav_audio_output_stream& operator=(const wav_audio_output_stream&) = delete;
+    wav_audio_output_stream(wav_audio_output_stream&&) noexcept;
+    wav_audio_output_stream& operator=(wav_audio_output_stream&&) noexcept;
+    wav_audio_output_stream& operator=(wav_audio_input_stream& rhs);
+    virtual ~wav_audio_output_stream();
+
+    void close() override;
+
+    std::string name() override;
+    audio_stream_type type() override;
+
+    void volume(int percent) override;
+    int volume() override;
+    int sample_rate() override;
+    int channels() override;
+    size_t write(const double* samples, size_t count) override;
+    size_t write_interleaved(const double* samples, size_t count) override;
+    size_t read(double* samples, size_t count) override;
+    size_t read_interleaved(double* samples, size_t count) override;
+
+    bool wait_write_completed(int timeout_ms) override;
+
+    bool eof() override;
+
+    void flush();
+
+    void start() override;
+    void stop() override;
+
+private:
+    std::unique_ptr<wav_audio_impl> impl_;
+    std::string filename_;
+    int sample_rate_ = 0;
+    const int channels_ = 1;
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// tcp_audio_stream_control_client                                  //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+struct tcp_audio_stream_control_client_impl;
+
+class tcp_audio_stream_control_client
+{
+public:
+    tcp_audio_stream_control_client();
+    tcp_audio_stream_control_client& operator=(const tcp_audio_stream_control_client&) = delete;
+    tcp_audio_stream_control_client(const tcp_audio_stream_control_client&) = delete;
+    tcp_audio_stream_control_client& operator=(tcp_audio_stream_control_client&&) noexcept;
+    tcp_audio_stream_control_client(tcp_audio_stream_control_client&&) noexcept;
+    ~tcp_audio_stream_control_client();
+
+    bool connect(const std::string& host, int port);
+    void disconnect();
+
+    bool connected() const;
+
+    std::string name();
+    audio_stream_type type();
+
+    void volume(int percent);
+    int volume();
+
+    int sample_rate();
+    int channels();
+
+    void start();
+    void stop();
+
+private:
+    std::unique_ptr<tcp_audio_stream_control_client_impl> impl_;
+    bool connected_ = false;
+};
+
+// **************************************************************** //
+//                                                                  //
+//                                                                  //
+// tcp_audio_stream_control_server                                  //
+//                                                                  //
+//                                                                  //
+// **************************************************************** //
+
+struct tcp_audio_stream_control_server_impl;
+struct tcp_audio_stream_control_client_connection_impl;
+
+class tcp_audio_stream_control_server
+{
+public:
+    tcp_audio_stream_control_server();
+    tcp_audio_stream_control_server(audio_stream_base&);
+    tcp_audio_stream_control_server& operator=(const tcp_audio_stream_control_server&) = delete;
+    tcp_audio_stream_control_server(const tcp_audio_stream_control_server&) = delete;
+    tcp_audio_stream_control_server& operator=(tcp_audio_stream_control_server&&) noexcept;
+    tcp_audio_stream_control_server(tcp_audio_stream_control_server&&) noexcept;
+    ~tcp_audio_stream_control_server();
+
+    bool start(const std::string& host, int port);
+    void stop();
+
+    bool faulted();
+    void throw_if_faulted();
+
+private:
+    void run();
+    void run_internal();
+    void handle_client(std::shared_ptr<tcp_audio_stream_control_client_connection_impl> connection);
+    std::string handle_request(const std::string& data);
+
+    std::optional<std::reference_wrapper<audio_stream_base>> stream_;
+    std::unique_ptr<tcp_audio_stream_control_server_impl> impl_;
+    std::jthread thread_;
+    std::atomic<bool> running_ = false;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::exception_ptr exception_;
+    std::mutex clients_mutex_;
+    std::vector<std::jthread> client_threads_;
+    std::vector<std::weak_ptr<tcp_audio_stream_control_client_connection_impl>> client_connections_;
+    bool ready_ = false;
+};
+
+LIBMODEM_NAMESPACE_END

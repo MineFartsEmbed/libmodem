@@ -39,7 +39,7 @@
 #include <memory>
 
 extern "C" {
-#include <correct.h>
+    #include "correct.h"
 }
 
 LIBMODEM_NAMESPACE_BEGIN

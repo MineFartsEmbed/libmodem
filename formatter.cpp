@@ -502,7 +502,10 @@ bool try_encode_ax25_response_frames(std::span<const uint8_t> ax25_bytes, uint8_
     }
 
     ax25_response_frame = encode_ax25_response_frame(port, ax25_frame.from, ax25_frame.to, ax25_frame.pid, ax25_bytes);
-    monitor_response_frame = encode_monitor_ui_response_frame(port, ax25_frame.from, ax25_frame.to, ax25_frame.path, ax25_frame.pid, ax25_frame.data);
+
+    auto _path = std::vector<address>(ax25_frame.path.begin(), ax25_frame.path.begin() + ax25_frame.path_count);
+    auto _data = std::vector<uint8_t>(ax25_frame.data.begin(), ax25_frame.data.begin() + ax25_frame.data_length);
+    monitor_response_frame = encode_monitor_ui_response_frame(port, ax25_frame.from, ax25_frame.to, _path, ax25_frame.pid, _data);
 
     return true;
 }
